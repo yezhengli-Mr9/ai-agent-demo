@@ -2,7 +2,7 @@
 
 LLM serving benchmarks can be wrong without crashing. A load generator sends too few requests, a percentile is off by one rank, or a cache quietly drops its warm entries. The run still finishes and prints believable numbers.
 
-`benchaudit` is a small agent that checks a benchmark harness for seven of these failures. For each one, it runs an experiment in a deterministic sandbox, swaps in the fixed component, and runs the experiment again to confirm the fix. Each failure is a bug I found and fixed in an open-source project between November and December 2026. Every finding links to that upstream pull request.
+`benchaudit` is a small agent that checks a benchmark harness for seven of these failures. For each one, it runs an experiment in a deterministic sandbox, swaps in the fixed component, and runs the experiment again to confirm the fix. Each failure is a bug I found in an open-source project between November and December 2026 and submitted a fix for. Every finding links to that upstream pull request; the table below shows whether each one is merged or still open.
 
 - **No dependencies.** Python 3.10+ standard library only.
 - **Deterministic.** Uses a simulated clock and counted operations, so results don't depend on machine speed.
