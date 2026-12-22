@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchaudit"
+version = "0.1.0"
+description = "An agent that audits LLM-serving benchmark harnesses for silent measurement errors"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+benchaudit = "benchaudit.__main__:main"
+
+[tool.setuptools]
+packages = ["benchaudit"]
