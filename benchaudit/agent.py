@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 
@@ -32,9 +33,15 @@ class Agent:
         self.reference = reference
         self.log = log
         self.findings: Dict[str, Finding] = {name: Finding(probe) for name, probe in PROBES.items()}
+        self._lock = threading.Lock()
 
     def run_probe(self, name: str, with_fix: bool = False) -> Result:
         """Tool: run one sandbox experiment, optionally with the reference fix patched in."""
+        # Agent frameworks may run parallel tool calls on threads; probes share counters.
+        with self._lock:
+            return self._run_probe(name, with_fix)
+
+    def _run_probe(self, name: str, with_fix: bool) -> Result:
         probe = PROBES[name]
         harness = self.harness
         if with_fix:

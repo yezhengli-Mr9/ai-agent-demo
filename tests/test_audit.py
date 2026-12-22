@@ -3,11 +3,15 @@ import json
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
+from typing import get_args
+
+import agents as sdk
+from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
 from benchaudit import FIXED, NAIVE, PROBES, Agent
 from benchaudit.__main__ import main
 from benchaudit.harnesses import fixed_generate_arrivals, naive_pace
-from benchaudit.llm import llm_audit
+from benchaudit.sdk_agent import ProbeName, sdk_audit
 
 quiet = lambda _: None  # noqa: E731
 
@@ -46,29 +50,40 @@ class AuditTests(unittest.TestCase):
         self.assertIn('"probe": "arrival_budget"', out.getvalue())
 
 
-class LLMPlannerTests(unittest.TestCase):
-    def test_model_drives_tools_and_agent_fills_gaps(self):
-        def call(i, name, **args):
-            return {"id": f"c{i}", "type": "function",
-                    "function": {"name": "run_probe", "arguments": json.dumps({"name": name, **args})}}
+class SDKAgentTests(unittest.TestCase):
+    def test_probe_enum_matches_probes(self):
+        self.assertEqual(set(get_args(ProbeName)), set(PROBES))
 
+    def test_model_drives_sdk_tools_and_agent_fills_gaps(self):
+        def call(i, name, **args):
+            return ResponseFunctionToolCall(id=f"fc{i}", call_id=f"c{i}", name="run_probe", type="function_call",
+                                            arguments=json.dumps({"name": name, "with_fix": False, **args}))
+
+        text = "p99 was inflated; nearest-rank fix verified."
         script = [
-            {"role": "assistant", "content": None, "tool_calls": [call(1, "percentiles"), call(2, "nope")]},
-            {"role": "assistant", "content": None, "tool_calls": [call(3, "percentiles", with_fix=True)]},
-            {"role": "assistant", "content": "p99 was inflated; nearest-rank fix verified."},
+            [call(1, "percentiles"), call(2, "nope")],
+            [call(3, "percentiles", with_fix=True)],
+            [ResponseOutputMessage(id="m", role="assistant", status="completed", type="message",
+                                   content=[ResponseOutputText(text=text, type="output_text", annotations=[])])],
         ]
         seen = []
 
-        def chat(messages, tools):
-            seen.append([m for m in messages if m["role"] == "tool"])
-            return script[len(seen) - 1]
+        class ScriptedModel(sdk.Model):
+            async def get_response(self, system_instructions, input, *args, **kwargs):
+                seen.append([str(i["output"]) for i in input
+                             if isinstance(i, dict) and i.get("type") == "function_call_output"])
+                return sdk.ModelResponse(output=script[len(seen) - 1], usage=sdk.Usage(), response_id=None)
+
+            def stream_response(self, *args, **kwargs):
+                raise NotImplementedError
 
         agent = Agent(NAIVE, log=quiet)
-        summary = llm_audit(agent, chat=chat)
+        summary = sdk_audit(agent, model=ScriptedModel())
 
-        self.assertEqual(summary, "p99 was inflated; nearest-rank fix verified.")
-        self.assertIn("invalid call", seen[1][1]["content"])
-        self.assertIn('"passed": true', seen[2][-1]["content"])
+        self.assertEqual(summary, text)
+        self.assertIn('"passed": false', seen[1][0])
+        self.assertNotIn('"passed"', seen[1][1])  # invalid probe name goes back to the model as an error
+        self.assertIn('"passed": true', seen[2][-1])
         for finding in agent.results():
             self.assertIsNotNone(finding.target, finding.probe.name)
             self.assertTrue(finding.with_fix.passed, finding.probe.name)

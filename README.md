@@ -1,46 +1,77 @@
-# benchaudit: an agent that finds silent errors in LLM benchmarks
+# benchaudit: an OpenAI Agents SDK agent that finds silent errors in LLM benchmarks
 
 LLM serving benchmarks can be wrong without crashing. A load generator sends too few requests, a percentile is off by one rank, or a cache quietly drops its warm entries. The run still finishes and prints believable numbers.
 
-`benchaudit` is a small agent that checks a benchmark harness for seven of these failures. For each one, it runs an experiment in a deterministic sandbox, swaps in the fixed component, and runs the experiment again to confirm the fix. Each failure is a bug I found in an open-source project between November and December 2026 and submitted a fix for. Every finding links to that upstream pull request; the table below shows whether each one is merged or still open.
+`benchaudit` is an AI agent built with the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python). It checks a benchmark harness for seven of these failures, using sandbox experiments exposed as an SDK function tool. For each failure, the agent runs the experiment, swaps in the fixed component, and runs the experiment again to confirm the fix. Each failure is a bug I found in an open-source project between November and December 2026 and submitted a fix for. Every finding links to that upstream pull request; the table below shows whether each one is merged or still open.
 
-- **No dependencies.** Python 3.10+ standard library only.
-- **Deterministic.** Uses a simulated clock and counted operations, so results don't depend on machine speed.
-- **Optional LLM planner.** Any OpenAI-compatible model can drive the agent through one tool, `run_probe`. The numbers in the report always come from the sandbox, not from the model.
+- **Real agent framework.** An SDK `Agent` with a `@function_tool`, run by `Runner`, works with any OpenAI-compatible model (OpenAI, vLLM, llama.cpp server, Ollama, and others).
+- **Grounded.** Numbers in the report come only from tool runs, never from model text.
+- **Deterministic sandbox.** Uses a simulated clock and counted operations, so results don't depend on machine speed.
+- **Works without a key.** If `OPENAI_API_KEY` is unset, an offline planner that implements the SDK `Model` interface drives the same `Runner` loop and tools.
 
-## Try it (10 seconds)
+## Try it (1 minute)
 
 ```bash
 git clone https://github.com/yezhengli-Mr9/ai-agent-demo
 cd ai-agent-demo
+pip install -r requirements.txt      # openai-agents
+
+export OPENAI_API_KEY=...            # any OpenAI-compatible endpoint
+export OPENAI_BASE_URL=...           # optional, e.g. http://localhost:8000/v1 for vLLM
+export OPENAI_MODEL=gpt-4.1-mini     # optional (default gpt-4o-mini)
+
 python -m benchaudit                 # audit the buggy harness: finds 7 issues and verifies 7 fixes
 python -m benchaudit --target fixed  # audit the fixed harness: 7/7 pass, exit code 0
 ```
 
+Real run with `gpt-4.1-mini` (abridged). The model makes all the tool calls:
+
 ```text
-[plan]   7 probes against harness 'naive'
+[plan]   OpenAI Agents SDK (gpt-4.1-mini), 7 probes against harness 'naive'
 [probe]  arrival_budget   FAIL  5-19 of 100 arrivals (20 seeds)
+[probe]  pacing_drift     FAIL  174 of 250 req/s offered
+[probe]  percentiles      FAIL  p99 of 99x100 ms + one 5000 ms = 5000 (nearest rank: 100)
+...
 [patch]  arrival_budget   swap in reference `generate_arrivals` (alibaba/ServeGen#8)
 [verify] arrival_budget   PASS  100-100 of 100 arrivals (20 seeds)
-[probe]  pacing_drift     FAIL  174 of 250 req/s offered
-[patch]  pacing_drift     swap in reference `pace` (sgl-project/sglang#58637, mlcommons/storage#891)
-[verify] pacing_drift     PASS  250 of 250 req/s offered
 ...
 Harness 'naive': 0 passed, 7 failed; 7/7 fixes verified in the sandbox.
+
+Agent summary:
+4. percentiles: The harness reported a p99 latency of 5000 ms, though the nearest-rank
+value was actually 100 ms, severely misreporting latency distribution. The fix produced
+correct nearest-rank percentile values in all tested cases.
+...
 ```
 
 ## How the agent works
 
 ```mermaid
 flowchart LR
-    P[plan] --> R[probe the target]
-    R -->|fails| S[patch in the reference component]
-    S --> V[verify the probe passes]
-    R -->|passes| O[report]
-    V --> O
+    U[task] --> A["SDK Agent (Runner loop)"]
+    A -->|"run_probe(name, with_fix=false)"| S[sandbox experiment]
+    S -->|FAIL + metric| A
+    A -->|"run_probe(name, with_fix=true)"| P[patch reference component, re-run]
+    P -->|PASS + metric| A
+    A --> R[grounded report + summary]
 ```
 
-A harness is a dataclass with six swappable parts: `generate_arrivals`, `pace`, `replay`, `percentile`, `cache`, and `start_monitor`. A probe tests one part. If the target fails, the agent swaps in the reference implementation of only that part, which isolates the failure to that component.
+The core is about 20 lines in [benchaudit/sdk_agent.py](benchaudit/sdk_agent.py):
+
+```python
+@function_tool
+def run_probe(ctx: RunContextWrapper[Auditor], name: ProbeName, with_fix: bool) -> str:
+    """Run one deterministic sandbox experiment against the benchmark harness."""
+    result = ctx.context.run_probe(name, with_fix)
+    return json.dumps({"probe": name, "with_fix": with_fix, "passed": result.passed, "metric": result.metric})
+
+agent = Agent(name="benchaudit", instructions=INSTRUCTIONS, tools=[run_probe], model=model)
+result = Runner.run_sync(agent, task, context=auditor, max_turns=24)
+```
+
+A harness is a dataclass with six swappable parts: `generate_arrivals`, `pace`, `replay`, `percentile`, `cache`, and `start_monitor`. A probe tests one part. With `with_fix=true`, only that part is swapped for the reference implementation, which isolates the failure to one component. Invalid tool arguments go back to the model as errors. Any probe the model skips still runs before the report, so the report is always complete.
+
+Use `--planner offline` to force the offline planner (for CI or when no key is set), or `--planner llm` to require a model.
 
 ## What it checks
 
@@ -74,24 +105,13 @@ python -m benchaudit --target examples.my_harness:HARNESS
 
 Other options: `--json` prints machine-readable output, `--markdown report.md` writes a report table, and `--list` lists the probes. The exit code is 1 when any probe fails, so you can use it as a CI gate.
 
-## Let an LLM drive it (optional)
-
-```bash
-export OPENAI_API_KEY=...                       # any OpenAI-compatible endpoint
-export OPENAI_BASE_URL=https://api.openai.com/v1 # optional
-export OPENAI_MODEL=gpt-4o-mini                  # optional
-python -m benchaudit --llm
-```
-
-The model decides which probes to run, and when to test the fix, through the `run_probe(name, with_fix)` tool, then writes a summary. Invalid tool calls go back to the model as errors. Any probe the model skips still runs before the report, so the report is always complete. Tested with `gpt-4.1-mini`. The tests use a scripted fake model, so they don't need network access.
-
 ## Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-The tests cover these cases: every naive probe fails and every fix verifies; a single bad component is isolated; a client-selection bias by list position is caught; CLI exit codes and JSON output; and the LLM loop, including invalid calls and gap filling.
+The tests cover these cases: every naive probe fails and every fix verifies; a single bad component is isolated; a client-selection bias by list position is caught; CLI exit codes and JSON output; and the SDK `Runner` loop with a scripted `Model`, including an invalid tool call and gap filling. No network access is needed.
 
 ## Open-source work, Nov 6 – Dec 22, 2026
 

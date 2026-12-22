@@ -30,7 +30,7 @@ def render_text(findings: List[Finding], harness: str, summary: str = "") -> str
             lines.append(f"      {mark + ':':<16} {f.with_fix.metric}")
             lines.append(f"      {'upstream:':<16} {', '.join(short_ref(u) for u in f.probe.refs)}")
     if summary:
-        lines += ["", "LLM summary:", summary]
+        lines += ["", "Agent summary:", summary]
     return "\n".join(lines)
 
 
@@ -49,7 +49,7 @@ def render_markdown(findings: List[Finding], harness: str, summary: str = "") ->
         refs = ", ".join(f"[{short_ref(u)}]({u})" for u in f.probe.refs)
         lines.append(f"| `{f.probe.name}` | {f.probe.question} | {target} | {fixed} | {refs} |")
     if summary:
-        lines += ["", "### LLM summary", "", summary]
+        lines += ["", "### Agent summary", "", summary]
     return "\n".join(lines) + "\n"
 
 
