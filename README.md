@@ -113,9 +113,7 @@ python -m unittest discover -s tests -v
 
 The tests cover these cases: every naive probe fails and every fix verifies; a single bad component is isolated; a client-selection bias by list position is caught; CLI exit codes and JSON output; and the SDK `Runner` loop with a scripted `Model`, including an invalid tool call and gap filling. No network access is needed.
 
-## Open-source work, Nov 6 – Dec 22, 2026
-
-This repo covers the benchmarking theme. Over the same period I opened **246 pull requests**, and **24 were merged across 18 projects**:
+## Open-source work
 
 | Area | Merged pull requests |
 |---|---|
