@@ -77,7 +77,7 @@ Use `--planner offline` to force the offline planner (for CI or when no key is s
 
 | Probe | Silent failure | Buggy → fixed (measured) | Upstream fix |
 |---|---|---|---|
-| `arrival_budget` | Per-client rounding drops the last arrival in each window | 5–19 → **100** of 100 arrivals | [alibaba/ServeGen#8](https://github.com/alibaba/ServeGen/pull/8) (open) |
+| `arrival_budget` | Per-client rounding drops the last arrival in each window | 5–19 → **100** of 100 arrivals | [alibaba/ServeGen#8](https://github.com/alibaba/ServeGen/pull/8) (merged) |
 | `pacing_drift` | Sleeping a fixed gap after each send adds up the send time and oversleep | 174 → **250** of 250 req/s | [sgl-project/sglang#58637](https://github.com/sgl-project/sglang/pull/58637), [mlcommons/storage#891](https://github.com/mlcommons/storage/pull/891) (open) |
 | `replay_drain` | Trace replay stops when the trace ends, not when requests finish | 1/32 → **32/32** completed (p99 10 → 320 ms) | [mlcommons/storage#892](https://github.com/mlcommons/storage/pull/892) (open) |
 | `percentiles` | Wrong rank index: one 5 s outlier among 99 × 100 ms gives p99 = 5000 | 5000 → **100** ms | [NVIDIA/TensorRT-LLM#24116](https://github.com/NVIDIA/TensorRT-LLM/pull/24116) (open) |
